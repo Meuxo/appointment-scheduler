@@ -12,8 +12,12 @@ backend/
   database.py    SQLite setup (tables are created automatically)
 frontend/
   index.html     Log in / create account
-  home.html      Page you see after logging in (empty for now)
-  style.css      Styling
+  home.html      Booking page: open times, your appointments, business hours
+  common.js      Request and page helpers shared by both pages
+  auth.js        Log in / create account behavior
+  home.js        Booking and cancellation behavior
+  style.css      Styling for phone, tablet, and desktop
+tests/           API, browser, and responsive layout tests
 ```
 
 ## How to run
@@ -33,10 +37,42 @@ The database file (`backend/app.db`) is created the first time you run it. Delet
 
 API docs are at http://127.0.0.1:8000/docs.
 
+## Responsive layout
+
+| Screen width | Booking page |
+|---|---|
+| Under 640px (phone) | One column; swipe through the next two weeks |
+| 640px to 959px (tablet) | Picker on top; appointments and hours side by side |
+| 960px and up (desktop) | Picker on the left; appointments and hours in a sidebar |
+
+The log in page adds an intro panel at 900px and up. Both pages follow the device's light or dark setting.
+
+## Testing
+
+```
+pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m pytest
+```
+
+Each test starts its own server with a temporary database, so `backend/app.db` is never touched.
+
+| File | Covers |
+|---|---|
+| `tests/test_api_integration.py` | Accounts, sessions, booking rules, double booking, owner hours |
+| `tests/test_ui_flows.py` | Sign up, log in, book, cancel, and error handling in a real browser |
+| `tests/test_responsive.py` | Overflow, tap target size, layout at each width, keyboard use |
+| `tests/test_tj_features.py` | TJ's booking and cancellation tests |
+
+GitHub Actions runs the tests on every push and pull request.
+
 ## What's done
 
 - Create an account with an email and password
 - Log in and log out
+- Business hours and open time slots
+- Booking and canceling appointments
+- Responsive interface and integration tests
 
 ## To do
 

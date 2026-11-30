@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,22 +9,211 @@
 </head>
 <body>
   <main class="card">
-    <h1>You're logged in</h1>
+    <h1>Welcome to the Barbershop</h1>
     <p id="who"></p>
-    <!-- TODO: appointment features go here -->
+
+    <!-- Business Hours -->
+    <section class="business-hours">
+      <h2>Business Hours</h2>
+      <div id="hours-list">Loading business hours...</div>
+    </section>
+
+    <!-- Available Appointment Slots -->
+    <section>
+      <h2>Available Appointments</h2>
+
+      <label for="appointment-date">Choose a date:</label>
+      <input type="date" id="appointment-date">
+
+      <div id="slots-list">
+        Select a date to see available times.
+      </div>
+    </section>
+
+    <!-- Upcoming Appointments -->
+    <section>
+      <h2>My Upcoming Appointments</h2>
+      <div id="upcoming-list">Loading appointments...</div>
+    </section>
+
     <a href="#" id="logout">Log out</a>
   </main>
 
   <script>
     const user = JSON.parse(localStorage.getItem("user"));
-    if (!user) window.location.href = "index.html";
+
+    if (!user) {
+      window.location.href = "index.html";
+    }
+
     document.getElementById("who").textContent = user ? user.email : "";
 
+    // Log out
     document.getElementById("logout").addEventListener("click", (e) => {
       e.preventDefault();
       localStorage.removeItem("user");
       window.location.href = "index.html";
     });
+
+    // Convert 24-hour time into AM/PM format
+    function formatTime(time) {
+      const [hour, minute] = time.split(":");
+      const date = new Date();
+      date.setHours(Number(hour), Number(minute), 0, 0);
+
+      return date.toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit"
+      });
+    }
+
+    // Format an appointment date
+    function formatDateTime(dateTime) {
+      const date = new Date(dateTime);
+
+      return date.toLocaleString([], {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit"
+      });
+    }
+
+    // Load business hours from the database
+    async function loadBusinessHours() {
+      const hoursList = document.getElementById("hours-list");
+
+      try {
+        const response = await fetch("/api/business-hours");
+
+        if (!response.ok) {
+          throw new Error("Could not load business hours");
+        }
+
+        const hours = await response.json();
+        hoursList.replaceChildren();
+
+        hours.forEach(day => {
+          const row = document.createElement("div");
+          row.className = "hours-row";
+
+          const dayName = document.createElement("span");
+          dayName.textContent = day.day;
+
+          const time = document.createElement("span");
+          time.textContent = day.is_closed
+            ? "Closed"
+            : `${formatTime(day.open_time)} – ${formatTime(day.close_time)}`;
+
+          row.append(dayName, time);
+          hoursList.appendChild(row);
+        });
+
+      } catch (error) {
+        hoursList.textContent = "Unable to load business hours.";
+        console.error(error);
+      }
+    }
+
+    // Load available appointment slots for the selected date
+    async function loadAvailableSlots() {
+      const selectedDate = document.getElementById("appointment-date").value;
+      const slotsList = document.getElementById("slots-list");
+
+      if (!selectedDate) {
+        slotsList.textContent = "Please select a date.";
+        return;
+      }
+
+      slotsList.textContent = "Loading available times...";
+
+      try {
+        const response = await fetch(
+          `/api/available-slots?selected_date=${encodeURIComponent(selectedDate)}`
+        );
+
+        if (!response.ok) {
+          throw new Error("Could not load available slots");
+        }
+
+        const data = await response.json();
+        slotsList.replaceChildren();
+
+        if (data.slots.length === 0) {
+          slotsList.textContent = "No available appointments for this date.";
+          return;
+        }
+
+        data.slots.forEach(slot => {
+          const time = document.createElement("p");
+          time.textContent = slot.display;
+          slotsList.appendChild(time);
+        });
+
+      } catch (error) {
+        slotsList.textContent = "Unable to load available times.";
+        console.error(error);
+      }
+    }
+
+    // Load the customer's upcoming appointments
+    async function loadUpcomingAppointments() {
+      const upcomingList = document.getElementById("upcoming-list");
+
+      try {
+        const response = await fetch(
+          `/api/appointments/upcoming?user_id=${encodeURIComponent(user.id)}`
+        );
+
+        if (!response.ok) {
+          throw new Error("Could not load upcoming appointments");
+        }
+
+        const appointments = await response.json();
+        upcomingList.replaceChildren();
+
+        if (appointments.length === 0) {
+          upcomingList.textContent = "You have no upcoming appointments.";
+          return;
+        }
+
+        appointments.forEach(appointment => {
+          const item = document.createElement("p");
+
+          item.textContent =
+            `${formatDateTime(appointment.start_at)} – ` +
+            `${formatTime(appointment.end_at.slice(11, 16))}`;
+
+          upcomingList.appendChild(item);
+        });
+
+      } catch (error) {
+        upcomingList.textContent = "Unable to load upcoming appointments.";
+        console.error(error);
+      }
+    }
+
+    // Set the date picker to today's date
+    const dateInput = document.getElementById("appointment-date");
+    const today = new Date();
+    const todayString = [
+      today.getFullYear(),
+      String(today.getMonth() + 1).padStart(2, "0"),
+      String(today.getDate()).padStart(2, "0")
+    ].join("-");
+
+    dateInput.min = todayString;
+    dateInput.value = todayString;
+
+    // Load slots when the customer selects a date
+    dateInput.addEventListener("change", loadAvailableSlots);
+
+    // Load page information
+    loadBusinessHours();
+    loadAvailableSlots();
+    loadUpcomingAppointments();
   </script>
 </body>
 </html>
+

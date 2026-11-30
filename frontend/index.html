@@ -5,19 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Log In</title>
   <link rel="stylesheet" href="style.css">
+  <style>
+    .form-note { font-size: 0.82rem; margin: -4px 0 0; color: #555; }
+    .form-row { display: flex; align-items: center; gap: 8px; }
+    .form-row input { flex: 1; min-width: 0; }
+    .form-row button { flex-shrink: 0; font-size: 0.85rem; }
+    .hidden { display: none; }
+  </style>
 </head>
 <body>
   <main class="card">
     <h1 id="title">Log In</h1>
-
     <form id="form">
-      <input type="email" id="email" placeholder="Email" required>
-      <input type="password" id="password" placeholder="Password" required>
+      <input type="email" id="email" placeholder="Email" autocomplete="email" maxlength="254" required>
+      <div class="form-row">
+        <input type="password" id="password" placeholder="Password" autocomplete="current-password" required>
+        <button type="button" id="show-password" aria-label="Show password">Show</button>
+      </div>
+      <p id="password-help" class="form-note hidden">Use at least 10 characters.</p>
+      <input class="hidden" type="password" id="confirm-password" placeholder="Confirm password" autocomplete="new-password">
       <button type="submit" id="submit">Log In</button>
     </form>
-
-    <p id="message" class="message"></p>
-
+    <p id="message" class="message" role="status" aria-live="polite"></p>
     <p class="switch">
       <span id="switch-text">Don't have an account?</span>
       <a href="#" id="switch-link">Create account</a>
@@ -25,41 +34,81 @@
   </main>
 
   <script>
+    // Keep the existing shared page layout; use TJ's new session API.
     let creating = false;
+    const form = document.getElementById("form");
+    const message = document.getElementById("message");
+    const passwordInput = document.getElementById("password");
+    const confirmInput = document.getElementById("confirm-password");
+    const submit = document.getElementById("submit");
 
-    document.getElementById("switch-link").addEventListener("click", (e) => {
-      e.preventDefault();
+    function showMessage(text, isError = false) {
+      message.textContent = text;
+      message.className = isError ? "message error" : "message";
+    }
+
+    document.getElementById("switch-link").addEventListener("click", (event) => {
+      event.preventDefault();
       creating = !creating;
       document.getElementById("title").textContent = creating ? "Create Account" : "Log In";
-      document.getElementById("submit").textContent = creating ? "Create Account" : "Log In";
-      document.getElementById("switch-text").textContent = creating ? "Already have an account?" : "Don't have an account?";
+      submit.textContent = creating ? "Create Account" : "Log In";
+      document.getElementById("switch-text").textContent = creating
+        ? "Already have an account?" : "Don't have an account?";
       document.getElementById("switch-link").textContent = creating ? "Log in" : "Create account";
-      document.getElementById("message").textContent = "";
+      document.getElementById("password-help").classList.toggle("hidden", !creating);
+      confirmInput.classList.toggle("hidden", !creating);
+      confirmInput.required = creating;
+      passwordInput.minLength = creating ? 10 : 0;
+      passwordInput.maxLength = creating ? 128 : 524288;
+      passwordInput.autocomplete = creating ? "new-password" : "current-password";
+      confirmInput.value = "";
+      showMessage("");
     });
 
-    document.getElementById("form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const message = document.getElementById("message");
-      const res = await fetch(creating ? "/api/register" : "/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: document.getElementById("email").value,
-          password: document.getElementById("password").value,
-        }),
-      });
-      const data = await res.json();
+    document.getElementById("show-password").addEventListener("click", () => {
+      const show = passwordInput.type === "password";
+      passwordInput.type = show ? "text" : "password";
+      confirmInput.type = show ? "text" : "password";
+      document.getElementById("show-password").textContent = show ? "Hide" : "Show";
+    });
 
-      if (!res.ok) {
-        message.textContent = data.detail;
-        message.className = "message error";
-      } else if (creating) {
-        document.getElementById("switch-link").click();
-        message.textContent = "Account created! You can log in now.";
-        message.className = "message";
-      } else {
-        localStorage.setItem("user", JSON.stringify(data));
-        window.location.href = "home.html";
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      showMessage("");
+      const email = document.getElementById("email").value.trim();
+      const password = passwordInput.value;
+      if (creating && password !== confirmInput.value) {
+        showMessage("Passwords do not match.", true);
+        return;
+      }
+
+      submit.disabled = true;
+      try {
+        const response = await fetch(creating ? "/api/register" : "/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showMessage(typeof data.detail === "string" ? data.detail : "Request failed.", true);
+          return;
+        }
+        if (creating) {
+          document.getElementById("switch-link").click();
+          passwordInput.value = "";
+          showMessage("Account created! Please log in.");
+        } else {
+          // Do not store a user ID in browser storage as proof of login.
+          localStorage.removeItem("user");
+          window.location.href = "home.html";
+        }
+      } catch (error) {
+        showMessage("Cannot contact the server. Please try again.", true);
+        console.error(error);
+      } finally {
+        submit.disabled = false;
       }
     });
   </script>

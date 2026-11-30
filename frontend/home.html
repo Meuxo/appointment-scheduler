@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,33 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Home</title>
   <link rel="stylesheet" href="style.css">
+  <style>
+    .appointment-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+                       gap: 8px; margin: 10px 0; padding-bottom: 8px; border-bottom: 1px solid #eee; }
+    .appointment-row button { padding: 7px 12px; }
+    .status-message { min-height: 1.25em; margin: 10px 0; font-size: 0.9rem; color: #176c27; }
+    .status-message.error { color: #b00020; }
+    .card { max-width: 440px; }
+  </style>
 </head>
 <body>
   <main class="card">
     <h1>Welcome to the Barbershop</h1>
     <p id="who"></p>
 
-    <!-- Business Hours -->
+    <!-- Preserve Nimo's business-hours feature. -->
     <section class="business-hours">
       <h2>Business Hours</h2>
       <div id="hours-list">Loading business hours...</div>
     </section>
 
-    <!-- Available Appointment Slots -->
+    <!-- Nimo supplies available slots; TJ adds booking buttons. -->
     <section>
       <h2>Available Appointments</h2>
-
       <label for="appointment-date">Choose a date:</label>
       <input type="date" id="appointment-date">
-
-      <div id="slots-list">
-        Select a date to see available times.
-      </div>
+      <p id="booking-status" class="status-message" role="status" aria-live="polite"></p>
+      <div id="slots-list">Select a date to see available times.</div>
     </section>
 
-    <!-- Upcoming Appointments -->
+    <!-- TJ adds cancellation buttons for the signed-in customer's appointments. -->
     <section>
       <h2>My Upcoming Appointments</h2>
+      <p id="cancel-status" class="status-message" role="status" aria-live="polite"></p>
       <div id="upcoming-list">Loading appointments...</div>
     </section>
 
@@ -40,180 +45,205 @@
   </main>
 
   <script>
-    const user = JSON.parse(localStorage.getItem("user"));
+    let user = null;
 
-    if (!user) {
-      window.location.href = "index.html";
+    function setStatus(elementId, text, error = false) {
+      const el = document.getElementById(elementId);
+      el.textContent = text;
+      el.classList.toggle("error", error);
     }
 
-    document.getElementById("who").textContent = user ? user.email : "";
+    async function apiRequest(url, options = {}) {
+      const response = await fetch(url, { credentials: "same-origin", ...options });
+      let data = null;
+      try { data = await response.json(); } catch (_) { /* Handle empty/non-JSON errors. */ }
+      if (!response.ok) {
+        if (response.status === 401) {
+          window.location.replace("index.html");
+          throw new Error("Please log in again.");
+        }
+        throw new Error(typeof data?.detail === "string" ? data.detail : "Request failed.");
+      }
+      return data;
+    }
 
-    // Log out
-    document.getElementById("logout").addEventListener("click", (e) => {
-      e.preventDefault();
-      localStorage.removeItem("user");
-      window.location.href = "index.html";
-    });
-
-    // Convert 24-hour time into AM/PM format
     function formatTime(time) {
       const [hour, minute] = time.split(":");
       const date = new Date();
       date.setHours(Number(hour), Number(minute), 0, 0);
-
-      return date.toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit"
-      });
+      return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     }
 
-    // Format an appointment date
     function formatDateTime(dateTime) {
-      const date = new Date(dateTime);
-
-      return date.toLocaleString([], {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit"
+      // The team's appointment API currently returns browser-local ISO timestamps.
+      return new Date(dateTime).toLocaleString([], {
+        weekday: "short", month: "short", day: "numeric",
+        hour: "numeric", minute: "2-digit"
       });
     }
 
-    // Load business hours from the database
     async function loadBusinessHours() {
       const hoursList = document.getElementById("hours-list");
-
       try {
-        const response = await fetch("/api/business-hours");
-
-        if (!response.ok) {
-          throw new Error("Could not load business hours");
-        }
-
-        const hours = await response.json();
+        const hours = await apiRequest("/api/business-hours");
         hoursList.replaceChildren();
-
         hours.forEach(day => {
           const row = document.createElement("div");
           row.className = "hours-row";
-
           const dayName = document.createElement("span");
           dayName.textContent = day.day;
-
           const time = document.createElement("span");
-          time.textContent = day.is_closed
-            ? "Closed"
+          time.textContent = day.is_closed ? "Closed"
             : `${formatTime(day.open_time)} – ${formatTime(day.close_time)}`;
-
           row.append(dayName, time);
           hoursList.appendChild(row);
         });
-
       } catch (error) {
         hoursList.textContent = "Unable to load business hours.";
         console.error(error);
       }
     }
 
-    // Load available appointment slots for the selected date
     async function loadAvailableSlots() {
       const selectedDate = document.getElementById("appointment-date").value;
       const slotsList = document.getElementById("slots-list");
-
       if (!selectedDate) {
         slotsList.textContent = "Please select a date.";
         return;
       }
-
       slotsList.textContent = "Loading available times...";
-
       try {
-        const response = await fetch(
+        const data = await apiRequest(
           `/api/available-slots?selected_date=${encodeURIComponent(selectedDate)}`
         );
-
-        if (!response.ok) {
-          throw new Error("Could not load available slots");
-        }
-
-        const data = await response.json();
+        // Ignore results if someone chose a different day while the request ran.
+        if (document.getElementById("appointment-date").value !== selectedDate) return;
         slotsList.replaceChildren();
-
-        if (data.slots.length === 0) {
+        if (!data.slots.length) {
           slotsList.textContent = "No available appointments for this date.";
           return;
         }
-
         data.slots.forEach(slot => {
-          const time = document.createElement("p");
-          time.textContent = slot.display;
-          slotsList.appendChild(time);
+          const row = document.createElement("div");
+          row.className = "appointment-row";
+          const label = document.createElement("span");
+          label.textContent = slot.display;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Book";
+          button.setAttribute("aria-label", `Book ${slot.display} on ${selectedDate}`);
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            setStatus("booking-status", "Booking your appointment...");
+            try {
+              await apiRequest("/api/appointments", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ start_at: slot.start_at }),
+              });
+              setStatus("booking-status", `Appointment booked for ${slot.display}!`);
+              await Promise.all([loadAvailableSlots(), loadUpcomingAppointments()]);
+            } catch (error) {
+              setStatus("booking-status", error.message, true);
+              // A different customer may have booked it: refresh all available slots.
+              await loadAvailableSlots();
+            } finally {
+              button.disabled = false;
+            }
+          });
+          row.append(label, button);
+          slotsList.appendChild(row);
         });
-
       } catch (error) {
         slotsList.textContent = "Unable to load available times.";
+        setStatus("booking-status", error.message, true);
         console.error(error);
       }
     }
 
-    // Load the customer's upcoming appointments
     async function loadUpcomingAppointments() {
       const upcomingList = document.getElementById("upcoming-list");
-
+      if (!user) return;
       try {
-        const response = await fetch(
+        const appointments = await apiRequest(
           `/api/appointments/upcoming?user_id=${encodeURIComponent(user.id)}`
         );
-
-        if (!response.ok) {
-          throw new Error("Could not load upcoming appointments");
-        }
-
-        const appointments = await response.json();
         upcomingList.replaceChildren();
-
-        if (appointments.length === 0) {
+        if (!appointments.length) {
           upcomingList.textContent = "You have no upcoming appointments.";
           return;
         }
-
         appointments.forEach(appointment => {
-          const item = document.createElement("p");
-
-          item.textContent =
-            `${formatDateTime(appointment.start_at)} – ` +
-            `${formatTime(appointment.end_at.slice(11, 16))}`;
-
-          upcomingList.appendChild(item);
+          const row = document.createElement("div");
+          row.className = "appointment-row";
+          const label = document.createElement("span");
+          label.textContent = `${formatDateTime(appointment.start_at)} – ${formatTime(appointment.end_at.slice(11,16))}`;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Cancel";
+          button.setAttribute("aria-label", `Cancel appointment on ${formatDateTime(appointment.start_at)}`);
+          button.addEventListener("click", async () => {
+            if (!window.confirm("Cancel this appointment?")) return;
+            button.disabled = true;
+            setStatus("cancel-status", "Cancelling your appointment...");
+            try {
+              await apiRequest(`/api/appointments/${appointment.id}`, { method: "DELETE" });
+              setStatus("cancel-status", "Appointment cancelled.");
+              setStatus("booking-status", "");
+              await Promise.all([loadAvailableSlots(), loadUpcomingAppointments()]);
+            } catch (error) {
+              setStatus("cancel-status", error.message, true);
+              button.disabled = false;
+            }
+          });
+          row.append(label, button);
+          upcomingList.appendChild(row);
         });
-
       } catch (error) {
         upcomingList.textContent = "Unable to load upcoming appointments.";
+        setStatus("cancel-status", error.message, true);
         console.error(error);
       }
     }
 
-    // Set the date picker to today's date
-    const dateInput = document.getElementById("appointment-date");
-    const today = new Date();
-    const todayString = [
-      today.getFullYear(),
-      String(today.getMonth() + 1).padStart(2, "0"),
-      String(today.getDate()).padStart(2, "0")
-    ].join("-");
+    document.getElementById("logout").addEventListener("click", async (event) => {
+      event.preventDefault();
+      try {
+        await apiRequest("/api/logout", { method: "POST" });
+        localStorage.removeItem("user");
+        window.location.replace("index.html");
+      } catch (error) {
+        setStatus("cancel-status", error.message, true);
+      }
+    });
 
-    dateInput.min = todayString;
-    dateInput.value = todayString;
+    async function start() {
+      try {
+        // Confirm identity from TJ's server-side login session, not localStorage.
+        user = await apiRequest("/api/me");
+      } catch (error) {
+        document.getElementById("who").textContent = "Please log in.";
+        return;
+      }
+      document.getElementById("who").textContent = user.email;
+      const dateInput = document.getElementById("appointment-date");
+      const today = new Date();
+      const dateString = date => [date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0")].join("-");
+      dateInput.min = dateString(today);
+      const latest = new Date(today);
+      latest.setDate(latest.getDate() + 90);
+      dateInput.max = dateString(latest);
+      dateInput.value = dateInput.min;
+      dateInput.addEventListener("change", () => {
+        setStatus("booking-status", "");
+        loadAvailableSlots();
+      });
+      await Promise.all([loadBusinessHours(), loadAvailableSlots(), loadUpcomingAppointments()]);
+    }
 
-    // Load slots when the customer selects a date
-    dateInput.addEventListener("change", loadAvailableSlots);
-
-    // Load page information
-    loadBusinessHours();
-    loadAvailableSlots();
-    loadUpcomingAppointments();
+    start();
   </script>
 </body>
 </html>
-

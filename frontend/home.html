@@ -3,247 +3,78 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Home</title>
+  <meta name="color-scheme" content="light dark">
+  <title>Book an Appointment · The Barbershop</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
-  <style>
-    .appointment-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-                       gap: 8px; margin: 10px 0; padding-bottom: 8px; border-bottom: 1px solid #eee; }
-    .appointment-row button { padding: 7px 12px; }
-    .status-message { min-height: 1.25em; margin: 10px 0; font-size: 0.9rem; color: #176c27; }
-    .status-message.error { color: #b00020; }
-    .card { max-width: 440px; }
-  </style>
+  <script src="common.js" defer></script>
+  <script src="home.js" defer></script>
 </head>
-<body>
-  <main class="card">
-    <h1>Welcome to the Barbershop</h1>
-    <p id="who"></p>
+<body class="app-page">
+  <a class="skip-link" href="#content">Skip to booking</a>
+  <div class="stripe" aria-hidden="true"></div>
 
-    <!-- Preserve Nimo's business-hours feature. -->
-    <section class="business-hours">
-      <h2>Business Hours</h2>
-      <div id="hours-list">Loading business hours...</div>
-    </section>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <p class="brand">The Barbershop</p>
+      <p id="who" class="who"></p>
+      <button type="button" id="logout" class="button secondary">Log out</button>
+    </div>
+  </header>
 
-    <!-- Nimo supplies available slots; TJ adds booking buttons. -->
-    <section>
-      <h2>Available Appointments</h2>
-      <label for="appointment-date">Choose a date:</label>
-      <input type="date" id="appointment-date">
-      <p id="booking-status" class="status-message" role="status" aria-live="polite"></p>
-      <div id="slots-list">Select a date to see available times.</div>
-    </section>
+  <main id="content" class="container" tabindex="-1">
+    <div class="page-heading">
+      <h1>Book your visit</h1>
+      <p>Pick a day, choose a time, then confirm. Appointments last 30 minutes.</p>
+    </div>
+    <p id="page-status" class="message error" role="alert"></p>
 
-    <!-- TJ adds cancellation buttons for the signed-in customer's appointments. -->
-    <section>
-      <h2>My Upcoming Appointments</h2>
-      <p id="cancel-status" class="status-message" role="status" aria-live="polite"></p>
-      <div id="upcoming-list">Loading appointments...</div>
-    </section>
+    <div class="dashboard">
+      <section class="card booking" aria-labelledby="booking-heading">
+        <h2 id="booking-heading">Available appointments</h2>
 
-    <a href="#" id="logout">Log out</a>
+        <div id="day-strip" class="day-strip" role="group" aria-label="Next two weeks"></div>
+
+        <div class="field date-field">
+          <label for="appointment-date">Or choose another date</label>
+          <input type="date" id="appointment-date">
+        </div>
+
+        <p id="booking-status" class="message" role="status" aria-live="polite"></p>
+        <h3 id="selected-day" class="selected-day"></h3>
+        <div id="slots-list" class="slots" aria-live="polite">
+          <p class="empty">Loading available times…</p>
+        </div>
+
+        <div id="confirm-bar" class="confirm-bar" hidden>
+          <p id="confirm-text"></p>
+          <div class="actions">
+            <button type="button" id="clear-slot" class="button secondary">Clear</button>
+            <button type="button" id="confirm-booking" class="button primary">Confirm booking</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card upcoming" aria-labelledby="upcoming-heading">
+        <h2 id="upcoming-heading">My upcoming appointments</h2>
+        <p id="cancel-status" class="message" role="status" aria-live="polite"></p>
+        <div id="upcoming-list"><p class="empty">Loading appointments…</p></div>
+      </section>
+
+      <section class="card hours" aria-labelledby="hours-heading">
+        <h2 id="hours-heading">Business hours</h2>
+        <div id="hours-list"><p class="empty">Loading business hours…</p></div>
+      </section>
+    </div>
   </main>
 
-  <script>
-    let user = null;
-
-    function setStatus(elementId, text, error = false) {
-      const el = document.getElementById(elementId);
-      el.textContent = text;
-      el.classList.toggle("error", error);
-    }
-
-    async function apiRequest(url, options = {}) {
-      const response = await fetch(url, { credentials: "same-origin", ...options });
-      let data = null;
-      try { data = await response.json(); } catch (_) { /* Handle empty/non-JSON errors. */ }
-      if (!response.ok) {
-        if (response.status === 401) {
-          window.location.replace("index.html");
-          throw new Error("Please log in again.");
-        }
-        throw new Error(typeof data?.detail === "string" ? data.detail : "Request failed.");
-      }
-      return data;
-    }
-
-    function formatTime(time) {
-      const [hour, minute] = time.split(":");
-      const date = new Date();
-      date.setHours(Number(hour), Number(minute), 0, 0);
-      return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    }
-
-    function formatDateTime(dateTime) {
-      // The team's appointment API currently returns browser-local ISO timestamps.
-      return new Date(dateTime).toLocaleString([], {
-        weekday: "short", month: "short", day: "numeric",
-        hour: "numeric", minute: "2-digit"
-      });
-    }
-
-    async function loadBusinessHours() {
-      const hoursList = document.getElementById("hours-list");
-      try {
-        const hours = await apiRequest("/api/business-hours");
-        hoursList.replaceChildren();
-        hours.forEach(day => {
-          const row = document.createElement("div");
-          row.className = "hours-row";
-          const dayName = document.createElement("span");
-          dayName.textContent = day.day;
-          const time = document.createElement("span");
-          time.textContent = day.is_closed ? "Closed"
-            : `${formatTime(day.open_time)} – ${formatTime(day.close_time)}`;
-          row.append(dayName, time);
-          hoursList.appendChild(row);
-        });
-      } catch (error) {
-        hoursList.textContent = "Unable to load business hours.";
-        console.error(error);
-      }
-    }
-
-    async function loadAvailableSlots() {
-      const selectedDate = document.getElementById("appointment-date").value;
-      const slotsList = document.getElementById("slots-list");
-      if (!selectedDate) {
-        slotsList.textContent = "Please select a date.";
-        return;
-      }
-      slotsList.textContent = "Loading available times...";
-      try {
-        const data = await apiRequest(
-          `/api/available-slots?selected_date=${encodeURIComponent(selectedDate)}`
-        );
-        // Ignore results if someone chose a different day while the request ran.
-        if (document.getElementById("appointment-date").value !== selectedDate) return;
-        slotsList.replaceChildren();
-        if (!data.slots.length) {
-          slotsList.textContent = "No available appointments for this date.";
-          return;
-        }
-        data.slots.forEach(slot => {
-          const row = document.createElement("div");
-          row.className = "appointment-row";
-          const label = document.createElement("span");
-          label.textContent = slot.display;
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = "Book";
-          button.setAttribute("aria-label", `Book ${slot.display} on ${selectedDate}`);
-          button.addEventListener("click", async () => {
-            button.disabled = true;
-            setStatus("booking-status", "Booking your appointment...");
-            try {
-              await apiRequest("/api/appointments", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ start_at: slot.start_at }),
-              });
-              setStatus("booking-status", `Appointment booked for ${slot.display}!`);
-              await Promise.all([loadAvailableSlots(), loadUpcomingAppointments()]);
-            } catch (error) {
-              setStatus("booking-status", error.message, true);
-              // A different customer may have booked it: refresh all available slots.
-              await loadAvailableSlots();
-            } finally {
-              button.disabled = false;
-            }
-          });
-          row.append(label, button);
-          slotsList.appendChild(row);
-        });
-      } catch (error) {
-        slotsList.textContent = "Unable to load available times.";
-        setStatus("booking-status", error.message, true);
-        console.error(error);
-      }
-    }
-
-    async function loadUpcomingAppointments() {
-      const upcomingList = document.getElementById("upcoming-list");
-      if (!user) return;
-      try {
-        const appointments = await apiRequest(
-          `/api/appointments/upcoming?user_id=${encodeURIComponent(user.id)}`
-        );
-        upcomingList.replaceChildren();
-        if (!appointments.length) {
-          upcomingList.textContent = "You have no upcoming appointments.";
-          return;
-        }
-        appointments.forEach(appointment => {
-          const row = document.createElement("div");
-          row.className = "appointment-row";
-          const label = document.createElement("span");
-          label.textContent = `${formatDateTime(appointment.start_at)} – ${formatTime(appointment.end_at.slice(11,16))}`;
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = "Cancel";
-          button.setAttribute("aria-label", `Cancel appointment on ${formatDateTime(appointment.start_at)}`);
-          button.addEventListener("click", async () => {
-            if (!window.confirm("Cancel this appointment?")) return;
-            button.disabled = true;
-            setStatus("cancel-status", "Cancelling your appointment...");
-            try {
-              await apiRequest(`/api/appointments/${appointment.id}`, { method: "DELETE" });
-              setStatus("cancel-status", "Appointment cancelled.");
-              setStatus("booking-status", "");
-              await Promise.all([loadAvailableSlots(), loadUpcomingAppointments()]);
-            } catch (error) {
-              setStatus("cancel-status", error.message, true);
-              button.disabled = false;
-            }
-          });
-          row.append(label, button);
-          upcomingList.appendChild(row);
-        });
-      } catch (error) {
-        upcomingList.textContent = "Unable to load upcoming appointments.";
-        setStatus("cancel-status", error.message, true);
-        console.error(error);
-      }
-    }
-
-    document.getElementById("logout").addEventListener("click", async (event) => {
-      event.preventDefault();
-      try {
-        await apiRequest("/api/logout", { method: "POST" });
-        localStorage.removeItem("user");
-        window.location.replace("index.html");
-      } catch (error) {
-        setStatus("cancel-status", error.message, true);
-      }
-    });
-
-    async function start() {
-      try {
-        // Confirm identity from TJ's server-side login session, not localStorage.
-        user = await apiRequest("/api/me");
-      } catch (error) {
-        document.getElementById("who").textContent = "Please log in.";
-        return;
-      }
-      document.getElementById("who").textContent = user.email;
-      const dateInput = document.getElementById("appointment-date");
-      const today = new Date();
-      const dateString = date => [date.getFullYear(),
-        String(date.getMonth() + 1).padStart(2, "0"),
-        String(date.getDate()).padStart(2, "0")].join("-");
-      dateInput.min = dateString(today);
-      const latest = new Date(today);
-      latest.setDate(latest.getDate() + 90);
-      dateInput.max = dateString(latest);
-      dateInput.value = dateInput.min;
-      dateInput.addEventListener("change", () => {
-        setStatus("booking-status", "");
-        loadAvailableSlots();
-      });
-      await Promise.all([loadBusinessHours(), loadAvailableSlots(), loadUpcomingAppointments()]);
-    }
-
-    start();
-  </script>
+  <dialog id="cancel-dialog" aria-labelledby="cancel-title" aria-describedby="cancel-detail">
+    <h2 id="cancel-title">Cancel this appointment?</h2>
+    <p id="cancel-detail"></p>
+    <form method="dialog" class="actions">
+      <button class="button secondary" value="keep" autofocus>Keep it</button>
+      <button class="button danger" value="cancel">Cancel appointment</button>
+    </form>
+  </dialog>
 </body>
 </html>
